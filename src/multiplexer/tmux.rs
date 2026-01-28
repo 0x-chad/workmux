@@ -567,15 +567,42 @@ impl Multiplexer for TmuxBackend {
             window: Some(parts[6].to_string()),
         }))
     }
-}
 
-/// Execute a shell script via tmux run-shell
-pub fn run_shell(script: &str) -> Result<()> {
-    Cmd::new("tmux")
-        .args(&["run-shell", script])
-        .run()
-        .context("Failed to run shell command via tmux")?;
-    Ok(())
+    fn schedule_cleanup_and_close(
+        &self,
+        source_window: &str,
+        target_window: Option<&str>,
+        cleanup_script: &str,
+        delay: Duration,
+    ) -> Result<()> {
+        // Shell-escape helper for tmux target strings
+        fn shell_escape(s: &str) -> String {
+            format!("'{}'", s.replace('\'', r#"'\''"#))
+        }
+
+        let delay_secs = format!("{:.3}", delay.as_secs_f64());
+        let source_escaped = shell_escape(&format!("={}", source_window));
+
+        let script = if let Some(target) = target_window {
+            let target_escaped = shell_escape(&format!("={}", target));
+            format!(
+                "sleep {delay}; tmux select-window -t {target} >/dev/null 2>&1; tmux kill-window -t {source} >/dev/null 2>&1; {cleanup}",
+                delay = delay_secs,
+                target = target_escaped,
+                source = source_escaped,
+                cleanup = cleanup_script,
+            )
+        } else {
+            format!(
+                "sleep {delay}; tmux kill-window -t {source} >/dev/null 2>&1; {cleanup}",
+                delay = delay_secs,
+                source = source_escaped,
+                cleanup = cleanup_script,
+            )
+        };
+
+        self.run_shell(&script)
+    }
 }
 
 /// Format string to inject into tmux window-status-format.
